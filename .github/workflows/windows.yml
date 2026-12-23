@@ -1,0 +1,33 @@
+name: Native Windows
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Node offline tests
+        timeout-minutes: 1
+        run: node --test test/bridge.test.mjs test/platform.test.mjs test/browser.test.mjs
+      - name: Bun offline tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 1
+        run: bun test test/bridge.test.mjs test/platform.test.mjs test/browser.test.mjs
+      - name: Install TRAE CN, check browser handoff and callbacks and initialize ACP (no accounts)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        shell: powershell
+        run: ./test/windows-trace.ps1
