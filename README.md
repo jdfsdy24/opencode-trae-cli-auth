@@ -25,6 +25,14 @@ Choose **Enterprise SSO** or **Personal account** (phone or email) and open the 
 
 Since v0.2.8, Magpie displays the enterprise and personal sign-in buttons in its interface language. Installation, authorization and common error messages default to both languages, ordered by the host locale. To override those messages, set `TRAECLI_LANG=zh` for Simplified Chinese or `TRAECLI_LANG=en` for English before starting the host. This does not change Magpie's interface language or translate TRAE's authorization pages or raw CLI output.
 
+### One phone number and username, two organizations
+
+Since v0.2.10, choose **TRAE CLI → Add account → Enterprise SSO** in Magpie. Select organization A on the official authorization page and note the `Enterprise-xxxxxxxx` label. After sign-in finishes, use **Add account** again for organization B. The random local label contains no name, phone number or company name. It does not verify the organization. Choosing the same organization twice also creates two entries.
+
+The accounts share one CLI executable but have separate sign-ins, working directories and sessions. **Do not rely on default routing to separate organizations.** Restrict each gateway key to one account, or get its `pin` from `GET /v1/magpie/accounts?provider=traecli` and send it in `X-Magpie-Account`. Start a new chat when switching companies so the client does not resend the previous conversation.
+
+Existing accounts still work. If an older version merged two entries, add the missing organization again. When an enterprise sign-in expires, add and verify a new entry, update pins or gateway permissions, then remove the old one. The plugin does not replace an account based on a matching username. These multi-account instructions apply to Magpie.
+
 ### macOS
 
 Since v0.2.9 the plugin requests an authorization link over the official CLI’s `app-server` protocol, without a terminal. Complete sign-in in a browser on the same Mac as the plugin. The callback is local; a remote Mac without a local browser is not supported. `TRAECLI_LOGIN_MODE=cli` is a Windows fallback, not a Mac setting.
@@ -85,7 +93,7 @@ Magpie's default list omits the four Step and Qwen IDs. Use their IDs directly o
 Run the offline tests without an account:
 
 ```sh
-node --test test/bridge.test.mjs test/platform.test.mjs test/browser.test.mjs test/i18n.test.mjs test/unix.test.mjs
+node --test test/bridge.test.mjs test/platform.test.mjs test/browser.test.mjs test/i18n.test.mjs test/unix.test.mjs test/accounts.test.mjs
 ```
 
 Linux exercises `script` with a simulated CLI. The macOS CI smoke test runs the official CLI, checks enterprise and personal callback listeners, cancels each sign-in and initializes ACP. It does not complete SSO or call a model.

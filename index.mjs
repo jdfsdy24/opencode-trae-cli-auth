@@ -7,6 +7,7 @@
 // tool_calls answer; the agent runs it and sends the result back as a tool
 // message, which the plugin passes into the waiting MCP call.
 import { expired, installing, installFailed, instructions, issue, loginFailed, publicError, signInLabels, text } from "./lib/i18n.mjs";
+import { accountScope, enterpriseSlot, personalAccount, sameAccount } from "./lib/accounts.mjs";
 import { startLogin } from "./lib/login.mjs";
 import crypto from "node:crypto";
 import path from "node:path";
@@ -17,7 +18,7 @@ import { authStamp, ensureTraecli, loginStatus, markPacked, packSignIn, cleanupL
 
 const PROVIDER = "traecli";
 const BASE_URL = "http://traecli.invalid/v1";
-const VERSION = "0.2.9";
+const VERSION = "0.2.10";
 const MCP_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "lib", "mcp-stdio.mjs");
 const SESSION_HEADER = "x-traecli-session";
 
@@ -67,13 +68,13 @@ cleanupLogins();
 // ---------------------------------------------------------------- workers
 
 const workers = new Map(); // signInHash -> AcpWorker
-const sessions = new Map(); // magpie session key -> chat session state
+const sessions = new Map(); // account + Magpie session key -> chat session state
 
 function signInHash(key) {
   return crypto.createHash("sha256").update(key || "").digest("hex").slice(0, 16);
 }
 
-// Each sign-in gets its own private HOME, named after the sign-in itself.
+// Each sign-in gets its own private HOME, named after its account scope.
 function accountHome(key) {
   return "a-" + signInHash(key);
 }
@@ -132,7 +133,15 @@ function signInMethod(id, client) {
   const labels = signInLabels[id];
   return {
     type: "oauth", id, label: labels.en, labels,
-    async authorize(inputs, { signal } = {}) {
+    async authorize(inputs, { signal, account: previous } = {}) {
+      // Without a verified organization ID a replacement could silently
+      // redirect an existing gateway key to a different company.
+      if (previous && (id === "enterprise" || previous.metadata?.loginKind === "enterprise")) {
+        return { type: "failed", error: text(
+          "Use Add account, choose the organization and verify it before removing the old account.",
+          "请用“添加账号”选择企业，核对新账号后再移除旧记录，避免覆盖其他企业。") };
+      }
+      const slot = id === "enterprise" ? enterpriseSlot() : null;
       if (needsInstall() && !signal?.aborted) {
         try {
           const body = { title: "TRAE CLI", variant: "info", message: installing() };
@@ -145,14 +154,17 @@ function signInMethod(id, client) {
       });
       return {
         url: login.url, method: login.method, opened: login.opened, cancel: () => login.cancel(),
-        instructions: instructions(id, login.method),
+        instructions: instructions(id, login.method) + (slot ? "\n" + text(
+          `Choose the intended organization. This sign-in will appear as ${slot.account}.`,
+          `请在授权页确认所选企业。本次登录将显示为 ${slot.account}。`) : ""),
         async callback(code, { signal } = {}) {
           const abort = () => login.cancel();
           if (signal?.aborted) abort();
           signal?.addEventListener("abort", abort, { once: true });
           const { key, account } = await login.finish(code).catch((e) => { throw publicError(e, loginFailed); }).finally(() => signal?.removeEventListener("abort", abort));
-          dropWorker(key);
-          return { type: "success", key, accountId: account, metadata: { account, email: account }, expires: Date.now() + REPACK_EVERY };
+          const metadata = slot ?? personalAccount(account);
+          dropWorker(accountScope({ key, metadata }));
+          return { type: "success", key, accountId: metadata.account, metadata, expires: Date.now() + REPACK_EVERY };
         },
       };
     },
@@ -347,7 +359,8 @@ async function handleChat(worker, proc, key, body, init) {
   }
 
   const headers = new Headers(init?.headers || {});
-  const sessionKey = headers.get(SESSION_HEADER) || crypto.createHash("sha256").update(JSON.stringify(messages.slice(0, 2))).digest("hex");
+  const sessionId = headers.get(SESSION_HEADER) || crypto.createHash("sha256").update(JSON.stringify(messages.slice(0, 2))).digest("hex");
+  const sessionKey = `${signInHash(key)}:${sessionId}`;
   const release = await acquireSlot(worker);
   try {
     const lastUserText = plainText(last.content);
@@ -591,6 +604,7 @@ export const TraeCliAuthPlugin = async ({ client } = {}) => ({
 
   auth: {
     provider: PROVIDER,
+    same: sameAccount,
     methods: [signInMethod("enterprise", client), signInMethod("personal", client)],
 
     refreshLead: REPACK_EVERY + 5 * 60 * 1000,
@@ -599,12 +613,12 @@ export const TraeCliAuthPlugin = async ({ client } = {}) => ({
     async refresh(auth) {
       try {
         // The home dir wins: it holds whatever the CLI last refreshed.
-        const id = auth?.key ? accountHome(auth.key) : "default";
+        const id = auth?.key ? accountHome(accountScope(auth)) : "default";
         let key = packSignIn(id);
         if (!key && auth?.key) { unpackSignIn(auth.key, id); key = packSignIn(id); }
         if (!key) return undefined;
         markPacked(key, id);
-        return { key, expires: Date.now() + REPACK_EVERY };
+        return { key, metadata: auth?.metadata, expires: Date.now() + REPACK_EVERY };
       } catch { throw expired(); }
     },
 
@@ -612,9 +626,10 @@ export const TraeCliAuthPlugin = async ({ client } = {}) => ({
       let auth;
       try { auth = await getAuth(); } catch { throw expired(); }
       if (!auth?.key) throw issue("Sign in with TRAE CLI first.", "请先登录 TRAE CLI。");
-      const id = accountHome(auth.key);
+      const id = accountHome(accountScope(auth));
       try { unpackSignIn(auth.key, id); } catch { throw expired(); }
-      const key = auth.key;
+      const scope = accountScope(auth);
+      let savedKey = auth.key;
       // When the CLI rewrote its credential while running, keep the account's
       // sign-in in step with it.
       let packed = authStamp(id);
@@ -624,11 +639,13 @@ export const TraeCliAuthPlugin = async ({ client } = {}) => ({
           if (!now || now === packed || !client?.auth?.set) return;
           const pack = packSignIn(id);
           if (!pack) return;
-          markPacked(pack, id);
-          if (pack === key) { packed = now; return; }
+          if (pack === savedKey) { packed = now; return; }
           await client.auth.lock({ path: { id: PROVIDER } }, async (stored) => {
             const cur = stored?.data || (stored && !stored.run ? stored : null);
-            await client.auth.set({ path: { id: PROVIDER }, body: { ...(cur || auth), key: pack, expires: Date.now() + REPACK_EVERY } });
+            if (!cur || cur.key !== savedKey || accountScope(cur) !== scope) return;
+            await client.auth.set({ path: { id: PROVIDER }, body: { ...cur, key: pack, expires: Date.now() + REPACK_EVERY } });
+            savedKey = pack;
+            markPacked(pack, id);
           });
           packed = now;
         } catch {
@@ -650,7 +667,7 @@ export const TraeCliAuthPlugin = async ({ client } = {}) => ({
           if (!body || typeof body !== "object" || Array.isArray(body)) { return errorResponse(400, text("Expected a JSON object.", "请求体必须是 JSON 对象。"), { type: "invalid_request_error" }); }
           try { await ensureTraecli({ log, waitMs: 8000 }); }
           catch (e) { return errorResponse(503, publicError(e, installFailed).message); }
-          const worker = workerFor(key);
+          const worker = workerFor(scope);
           let proc;
           try {
             proc = await worker.start();
@@ -659,11 +676,11 @@ export const TraeCliAuthPlugin = async ({ client } = {}) => ({
             if (/not (?:logged|signed) in|未登录|未保存/i.test(status)) {
               return errorResponse(401, expired().message, { headers: { "x-magpie-sign-in": "expired" } });
             }
-            dropWorker(key);
+            dropWorker(scope);
             return errorResponse(502, text("Could not start TRAE CLI. Check the installation and retry.", "无法启动 TRAE CLI，请检查安装后重试。"));
           }
           try {
-            return await handleChat(worker, proc, key, body, init);
+            return await handleChat(worker, proc, scope, body, init);
           } catch (e) {
             return errorResponse(502, publicError(e).message);
           } finally {

@@ -25,6 +25,14 @@ magpie plugin login traecli
 
 从 v0.2.8 起，Magpie 按当前界面语言显示企业和个人登录按钮。安装、授权说明和常见错误默认中英双语显示，系统语言决定先后顺序。想手动指定时，请在启动宿主前设置 `TRAECLI_LANG=zh`（简体中文）或 `TRAECLI_LANG=en`（英文）。这个设置不会改变 Magpie 界面语言，也不负责翻译 TRAE 授权网页或 CLI 原始输出。
 
+### 同一手机号、同一用户名，加入两家企业
+
+从 v0.2.10 起，在 Magpie 的 **TRAE CLI → 添加账号 → 企业登录** 中先选企业 A。完成后记下 `Enterprise-xxxxxxxx` 短标签，再点一次**添加账号**，在官方授权页选企业 B。标签是本地随机代号，不含姓名、手机号或公司名，也不代表插件已核实企业身份。两次都选同一家也会保存两条记录。
+
+两个账号共用一份 CLI 程序，各自保存登录状态、工作目录和会话。**需要严格区分公司时，不要依赖默认路由。** 在 Magpie 中为每个网关密钥只授权对应账号，或从 `GET /v1/magpie/accounts?provider=traecli` 取该账号的 `pin`，用 `X-Magpie-Account` 请求头指定它。切换公司时请新建对话，避免客户端把历史消息一起发过去。
+
+旧版已保存的账号可以继续用；若之前发生合并，需要重新添加缺失的企业。企业授权过期时，请添加新账号，核对企业、更新固定账号或密钥授权后，再移除旧记录。插件不会按同名自动覆盖旧账号。以上多账号功能针对 Magpie。
+
 ### macOS
 
 从 v0.2.9 起，插件用官方 CLI 的 `app-server` 协议获取授权链接，不再要求终端。请在运行插件的同一台 Mac 上用浏览器登录。本机回调不适用于没有本地浏览器的远程 Mac。`TRAECLI_LOGIN_MODE=cli` 只用于 Windows 回退。
@@ -85,7 +93,7 @@ Magpie 默认列表不显示 Step 和 Qwen 的四个模型。可以直接使用�
 以下离线测试不需要账号：
 
 ```sh
-node --test test/bridge.test.mjs test/platform.test.mjs test/browser.test.mjs test/i18n.test.mjs test/unix.test.mjs
+node --test test/bridge.test.mjs test/platform.test.mjs test/browser.test.mjs test/i18n.test.mjs test/unix.test.mjs test/accounts.test.mjs
 ```
 
 Linux 测试使用模拟 CLI 验证 `script`。macOS CI 会安装并启动官方 CLI，检查企业与个人登录回调的监听和取消、初始化 ACP；不完成 SSO，也不调用模型。
