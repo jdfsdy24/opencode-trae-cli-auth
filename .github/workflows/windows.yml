@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest, macos-26, macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
@@ -35,3 +35,7 @@ jobs:
         timeout-minutes: 6
         shell: powershell
         run: ./test/windows-trace.ps1
+      - name: Check official CLI, both login callbacks and ACP on macOS (no account)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        timeout-minutes: 10
+        run: bun test/mac-smoke.mjs

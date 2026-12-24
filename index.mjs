@@ -17,7 +17,7 @@ import { authStamp, ensureTraecli, loginStatus, markPacked, packSignIn, cleanupL
 
 const PROVIDER = "traecli";
 const BASE_URL = "http://traecli.invalid/v1";
-const VERSION = "0.2.8";
+const VERSION = "0.2.9";
 const MCP_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "lib", "mcp-stdio.mjs");
 const SESSION_HEADER = "x-traecli-session";
 

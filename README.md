@@ -17,13 +17,17 @@ magpie plugin login traecli
 
 For a local checkout, pass its folder to `magpie plugin add` instead. In OpenCode, load the plugin and select the `traecli` provider and a model.
 
-The plugin installs the [official TRAE CN CLI](https://docs.trae.cn/cli_get-started-with-trae-cli) in the background. Linux and macOS use the [official shell installer](https://trae.cn/trae-cli/install.sh) and need `sh` and `script`. If setup is still running, wait for it to finish and retry sign-in. Check `<Magpie config>/trae-cli-provider/install.log` if it stalls.
+The plugin installs the [official TRAE CN CLI](https://docs.trae.cn/cli_get-started-with-trae-cli) in the background. Linux and macOS use the [official shell installer](https://trae.cn/trae-cli/install.sh) and need `sh`. Linux also requires `script`. If setup is still running, wait for it to finish and retry sign-in. Check `<Magpie config>/trae-cli-provider/install.log` if it stalls.
 
 ## Sign in and choose a language
 
 Choose **Enterprise SSO** or **Personal account** (phone or email) and open the authorization link. Paste a code only if prompted. Both account types can be used side by side: add another account from the Magpie provider card. Enterprise accounts use the TRAE quota assigned by their organization.
 
-In v0.2.8, Magpie displays the enterprise and personal sign-in buttons in its interface language. Installation, authorization and common error messages default to both languages, ordered by the host locale. To override those messages, set `TRAECLI_LANG=zh` for Simplified Chinese or `TRAECLI_LANG=en` for English before starting the host. This does not change Magpie's interface language or translate TRAE's authorization pages or raw CLI output.
+Since v0.2.8, Magpie displays the enterprise and personal sign-in buttons in its interface language. Installation, authorization and common error messages default to both languages, ordered by the host locale. To override those messages, set `TRAECLI_LANG=zh` for Simplified Chinese or `TRAECLI_LANG=en` for English before starting the host. This does not change Magpie's interface language or translate TRAE's authorization pages or raw CLI output.
+
+### macOS
+
+Since v0.2.9 the plugin requests an authorization link over the official CLI’s `app-server` protocol, without a terminal. Complete sign-in in a browser on the same Mac as the plugin. The callback is local; a remote Mac without a local browser is not supported. `TRAECLI_LOGIN_MODE=cli` is a Windows fallback, not a Mac setting.
 
 ### Windows and remote hosts
 
@@ -84,7 +88,7 @@ Run the offline tests without an account:
 node --test test/bridge.test.mjs test/platform.test.mjs test/browser.test.mjs test/i18n.test.mjs test/unix.test.mjs
 ```
 
-Linux and macOS exercise the system `script` command with a simulated CLI, not a live account.
+Linux exercises `script` with a simulated CLI. The macOS CI smoke test runs the official CLI, checks enterprise and personal callback listeners, cancels each sign-in and initializes ACP. It does not complete SSO or call a model.
 
 On a clean Windows runner, `node test/windows-smoke.mjs` downloads the official CLI and checks both sign-in links, callback listeners, cleanup, and ACP startup. The hosted Windows workflow also checks browser reuse. It does not submit an authorization code or call a model.
 

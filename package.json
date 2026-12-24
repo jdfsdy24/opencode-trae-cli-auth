@@ -1,6 +1,6 @@
 {
   "name": "opencode-trae-cli-auth",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "description": "OpenCode / Magpie provider for TRAE CN through the official CLI (ACP), with enterprise SSO and personal sign-in on Windows, Linux and macOS",
   "type": "module",
   "main": "./index.mjs",

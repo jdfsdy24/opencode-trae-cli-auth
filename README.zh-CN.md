@@ -17,13 +17,17 @@ magpie plugin login traecli
 
 如果使用本地仓库，把本地目录传给 `magpie plugin add` 即可。在 OpenCode 中加载插件后，选择 `traecli` 服务商和所需模型。
 
-插件会在后台安装[官方 TRAE CN CLI](https://docs.trae.cn/cli_get-started-with-trae-cli)。Linux 和 macOS 使用[官方 Shell 安装脚本](https://trae.cn/trae-cli/install.sh)，需要 `sh` 和 `script`。若提示仍在安装，请等安装完成后再登录。安装卡住时，查看 `<Magpie 配置目录>/trae-cli-provider/install.log`。
+插件会在后台安装[官方 TRAE CN CLI](https://docs.trae.cn/cli_get-started-with-trae-cli)。Linux 和 macOS 使用[官方 Shell 安装脚本](https://trae.cn/trae-cli/install.sh)，需要 `sh`。Linux 另需 `script`。若提示仍在安装，请等安装完成后再登录。安装卡住时，查看 `<Magpie 配置目录>/trae-cli-provider/install.log`。
 
 ## 登录与语言
 
 选择**企业 SSO** 或**个人账号**（手机号或邮箱），然后打开授权链接。仅在界面提示时粘贴授权码。两种账号可以同时使用：在 Magpie 的服务商卡片中添加另一个账号即可。企业账号使用组织给该账号分配的 TRAE 额度。
 
 从 v0.2.8 起，Magpie 按当前界面语言显示企业和个人登录按钮。安装、授权说明和常见错误默认中英双语显示，系统语言决定先后顺序。想手动指定时，请在启动宿主前设置 `TRAECLI_LANG=zh`（简体中文）或 `TRAECLI_LANG=en`（英文）。这个设置不会改变 Magpie 界面语言，也不负责翻译 TRAE 授权网页或 CLI 原始输出。
+
+### macOS
+
+从 v0.2.9 起，插件用官方 CLI 的 `app-server` 协议获取授权链接，不再要求终端。请在运行插件的同一台 Mac 上用浏览器登录。本机回调不适用于没有本地浏览器的远程 Mac。`TRAECLI_LOGIN_MODE=cli` 只用于 Windows 回退。
 
 ### Windows 与远程主机
 
@@ -84,7 +88,7 @@ Magpie 默认列表不显示 Step 和 Qwen 的四个模型。可以直接使用�
 node --test test/bridge.test.mjs test/platform.test.mjs test/browser.test.mjs test/i18n.test.mjs test/unix.test.mjs
 ```
 
-Linux 和 macOS 测试使用模拟 CLI 验证系统 `script` 命令与登录交接，不会登录真实账号。
+Linux 测试使用模拟 CLI 验证 `script`。macOS CI 会安装并启动官方 CLI，检查企业与个人登录回调的监听和取消、初始化 ACP；不完成 SSO，也不调用模型。
 
 在干净的 Windows 测试环境中，`node test/windows-smoke.mjs` 会下载官方 CLI，检查两种登录链接、回调监听、清理和 ACP 启动。托管的 Windows 流程还会检查浏览器复用。这些检查不会提交授权码，也不会调用模型。
 
