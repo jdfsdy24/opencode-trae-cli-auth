@@ -6,17 +6,18 @@
 // local channel (lib/bridge.mjs). A tool the model calls becomes an OpenAI
 // tool_calls answer; the agent runs it and sends the result back as a tool
 // message, which the plugin passes into the waiting MCP call.
+import { expired, installing, installFailed, instructions, issue, loginFailed, publicError, signInLabels, text } from "./lib/i18n.mjs";
 import { startLogin } from "./lib/login.mjs";
 import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AcpWorker, messageText } from "./lib/acp.mjs";
 import { Bridge } from "./lib/bridge.mjs";
-import { authStamp, ensureTraecli, loginStatus, markPacked, packSignIn, preinstall, unpackSignIn } from "./lib/home.mjs";
+import { authStamp, ensureTraecli, loginStatus, markPacked, packSignIn, cleanupLogins, needsInstall, unpackSignIn } from "./lib/home.mjs";
 
 const PROVIDER = "traecli";
 const BASE_URL = "http://traecli.invalid/v1";
-const VERSION = "0.2.7";
+const VERSION = "0.2.8";
 const MCP_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "lib", "mcp-stdio.mjs");
 const SESSION_HEADER = "x-traecli-session";
 
@@ -60,10 +61,8 @@ function modelEntry(id) {
 
 const log = (...a) => console.error(`[trae-cli ${VERSION}]`, ...a);
 
-// Start fetching the official CLI right away: the release is ~570 MB, and
-// magpie gives up on a sign-in that takes more than a couple of minutes to
-// start.
-preinstall(log);
+// Loading the plugin to inspect providers must not start a large download.
+cleanupLogins();
 
 // ---------------------------------------------------------------- workers
 
@@ -129,19 +128,29 @@ function acquireSlot(worker) {
 
 // ---------------------------------------------------------------- sign-in
 
-function signInMethod(id, label, instructions) {
+function signInMethod(id, client) {
+  const labels = signInLabels[id];
   return {
-    type: "oauth", id, label,
+    type: "oauth", id, label: labels.en, labels,
     async authorize(inputs, { signal } = {}) {
-      const login = await startLogin(id, log, undefined, { signal });
+      if (needsInstall() && !signal?.aborted) {
+        try {
+          const body = { title: "TRAE CLI", variant: "info", message: installing() };
+          Promise.resolve(client?.tui?.showToast?.({ body })).catch(() => {});
+        } catch { /* not every host has a UI */ }
+      }
+      const login = await startLogin(id, log, undefined, { signal }).catch((e) => {
+        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        throw publicError(e, loginFailed);
+      });
       return {
         url: login.url, method: login.method, opened: login.opened, cancel: () => login.cancel(),
-        instructions: login.method === "auto" ? "Sign in in the browser on this computer, then return here." : instructions,
+        instructions: instructions(id, login.method),
         async callback(code, { signal } = {}) {
           const abort = () => login.cancel();
           if (signal?.aborted) abort();
           signal?.addEventListener("abort", abort, { once: true });
-          const { key, account } = await login.finish(code).finally(() => signal?.removeEventListener("abort", abort));
+          const { key, account } = await login.finish(code).catch((e) => { throw publicError(e, loginFailed); }).finally(() => signal?.removeEventListener("abort", abort));
           dropWorker(key);
           return { type: "success", key, accountId: account, metadata: { account, email: account }, expires: Date.now() + REPACK_EVERY };
         },
@@ -201,7 +210,7 @@ async function toBlocks(parts) {
         }
         if (data) blocks.push({ type: "image", mimeType: mime, data });
       } catch (e) {
-        log("image skipped:", e.message);
+        log(text("Image unavailable; skipped.", "图片无法读取，已跳过。"));
       }
     }
   }
@@ -234,13 +243,6 @@ function errorResponse(status, message, { type = "api_error", headers = {} } = {
   });
 }
 
-function friendlyError(e) {
-  if (e?.data) log("ACP error detail:", JSON.stringify(e.data).slice(0, 1500));
-  else if (e?.stack) log("error stack:", String(e.stack).slice(0, 1200));
-  const msg = e?.data?.message || e?.message || String(e);
-  return msg.startsWith("TRAE CLI") || /Trae|TRAE|企业|content/.test(msg) ? msg : `TRAE CLI: ${msg}`;
-}
-
 // ---------------------------------------------------------------- chat session
 
 function newChatState({ worker, proc, key, model, tools }) {
@@ -260,7 +262,7 @@ function newChatState({ worker, proc, key, model, tools }) {
         // twice while the first call is still running; hand out one tool call
         // and give the same result to every copy.
         const key = callKey(call);
-        if (process.env.TRAECLI_DEBUG) log("mcp call", call.name, JSON.stringify(call.args));
+        if (process.env.TRAECLI_DEBUG) log("mcp call");
         for (const [, rec] of st.pendingCalls) {
           if (callKey(rec) === key) { (rec.more ||= []).push(call.finish); return; }
         }
@@ -294,10 +296,6 @@ async function startPrompt(st, blocks, signal) {
   const acpSession = st.acp;
   const onMsg = (msg) => {
     if (msg.params?.sessionId === acpSession.id) {
-      if (process.env.TRAECLI_DEBUG) {
-        const u = msg.params.update || {};
-        log("update", u.sessionUpdate, JSON.stringify(u).slice(0, 600));
-      }
       pushEvent(st, { type: "update", msg });
     }
   };
@@ -342,10 +340,10 @@ async function handleChat(worker, proc, key, body, init) {
   const system = messages.filter((m) => m.role === "system" || m.role === "developer").map((m) => plainText(m.content)).filter(Boolean).join("\n\n");
   const conversation = messages.filter((m) => m.role !== "system" && m.role !== "developer");
   const last = conversation[conversation.length - 1];
-  if (!last) return errorResponse(400, "The last message must be from the user", { type: "invalid_request_error" });
+  if (!last) return errorResponse(400, text("The last message must be from the user.", "最后一条消息必须来自用户。"), { type: "invalid_request_error" });
   const lastIsToolResult = last.role === "tool" || (last.role === "assistant" && Array.isArray(last.tool_calls) && last.tool_calls.length);
   if (!lastIsToolResult && last.role !== "user") {
-    return errorResponse(400, "The last message must be from the user", { type: "invalid_request_error" });
+    return errorResponse(400, text("The last message must be from the user.", "最后一条消息必须来自用户。"), { type: "invalid_request_error" });
   }
 
   const headers = new Headers(init?.headers || {});
@@ -364,7 +362,7 @@ async function handleChat(worker, proc, key, body, init) {
       plainText(conversation[st.sentLen - 1].content) === st.lastUserText &&
       conversation[st.sentLen]?.role === "assistant";
 
-    if (process.env.TRAECLI_DEBUG) log("match", { canContinue: !!canContinue, continuing: !!continuing, key: sessionKey.slice(0, 12), sentLen: st?.sentLen, len: conversation.length, last: last.role, sameTools, model });
+    if (process.env.TRAECLI_DEBUG) log("match", { canContinue: !!canContinue, continuing: !!continuing });
     if (!canContinue && !continuing) {
       if (st) { st.bridge?.close(); }
       st = newChatState({ worker, proc, key, model, tools });
@@ -386,8 +384,10 @@ async function handleChat(worker, proc, key, body, init) {
       unlock();
     }
   } catch (e) {
-    const auth = /sign in|login|not signed|登录|authenticat/i.test(e?.message || "");
-    return errorResponse(auth ? 401 : 502, friendlyError(e), { headers: auth ? { "x-magpie-sign-in": "expired" } : {} });
+    const safe = publicError(e);
+    if (safe.modelMissing) return errorResponse(404, safe.message, { type: "model_not_found" });
+    if (safe.expired) return errorResponse(401, safe.message, { headers: { "x-magpie-sign-in": "expired" } });
+    return errorResponse(502, safe.message);
   } finally {
     release();
   }
@@ -402,7 +402,7 @@ async function ensureAcpSession(st, { preamble, history, lastUserText, images = 
   st.acp = await st.worker.newSession(st.proc, { mcpServers });
   const ok = await st.worker.setModel(st.proc, st.acp, CLI_MODEL[st.model] || st.model);
   if (!ok) {
-    const e = new Error(`TRAE CLI does not offer ${st.model} on this account`);
+    const e = issue("This TRAE account does not offer the selected model. Choose another model.", "当前 TRAE 账号不支持所选模型，请切换模型。");
     e.modelMissing = true;
     throw e;
   }
@@ -437,7 +437,7 @@ async function respond(st, { conversation, last, system, canContinue, continuing
     for (let i = st.sentLen; i < conversation.length; i++) {
       if (conversation[i].role === "tool" && finishToolCall(st, conversation[i])) passed++;
     }
-    if (process.env.TRAECLI_DEBUG) log("continue", { passed, pending: st.pendingCalls.size, returned: [...st.returnedCalls], promptRunning: st.promptRunning, events: st.events.length, waitIdx: st.waitIdx });
+    if (process.env.TRAECLI_DEBUG) log("continue", { passed, pending: st.pendingCalls.size, returned: st.returnedCalls.size, promptRunning: st.promptRunning, events: st.events.length, waitIdx: st.waitIdx });
     st.sentLen = conversation.length;
     if (!passed && !st.pendingCalls.size) {
       // Nothing we know about: start a fresh conversation instead.
@@ -475,7 +475,7 @@ async function respond(st, { conversation, last, system, canContinue, continuing
       while (true) {
         while (st.waitIdx < st.events.length) {
           const ev = st.events[st.waitIdx++];
-          if (process.env.TRAECLI_DEBUG) log("run ev", ev.type, ev.type === "update" ? ev.msg?.update?.sessionUpdate : "", st.waitIdx - 1);
+          if (process.env.TRAECLI_DEBUG) log("event", ev.type, st.waitIdx - 1);
           if (ev.type === "update") {
             const u = ev.msg?.params?.update || ev.msg?.update || {};
             if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text" && u.content.text) onText(u.content.text);
@@ -514,7 +514,6 @@ async function respond(st, { conversation, last, system, canContinue, continuing
               sse(controller, { id, object: "chat.completion.chunk", created, model: st.model, choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }] });
               const r = await run(
                 (text) => {
-                  if (process.env.TRAECLI_DEBUG) log("emit", JSON.stringify(text));
                   chars += text.length;
                   sse(controller, { id, object: "chat.completion.chunk", created, model: st.model, choices: [{ index: 0, delta: { content: text }, finish_reason: null }] });
                 },
@@ -524,17 +523,17 @@ async function respond(st, { conversation, last, system, canContinue, continuing
                 st.promptRunning = true;
                 sse(controller, { id, object: "chat.completion.chunk", created, model: st.model, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
               } else {
-                if (!chars && !r.result) sse(controller, { id, object: "chat.completion.chunk", created, model: st.model, choices: [{ index: 0, delta: { content: "(empty answer)" }, finish_reason: null }] });
+                if (!chars && !r.result) sse(controller, { id, object: "chat.completion.chunk", created, model: st.model, choices: [{ index: 0, delta: { content: text("(empty answer)", "（没有回复）") }, finish_reason: null }] });
                 sse(controller, { id, object: "chat.completion.chunk", created, model: st.model, choices: [{ index: 0, delta: {}, ...complete(r, r.result?.stopReason === "max_tokens" ? "length" : "stop") }] });
               }
               controller.enqueue(new TextEncoder().encode("data: [DONE]\n\n"));
             } catch (e) {
               if (init?.signal?.aborted) {
                 // Client went away; nothing to send.
-              } else if (e?.modelMissing) {
-                sse(controller, { id, object: "chat.completion.chunk", created, model: st.model, choices: [], error: { message: e.message, type: "model_not_found" } });
               } else {
-                sse(controller, { id, object: "chat.completion.chunk", created, model: st.model, choices: [], error: { message: friendlyError(e), type: "api_error" } });
+                const safe = publicError(e);
+                const error = { message: safe.message, type: safe.modelMissing ? "model_not_found" : "api_error" };
+                sse(controller, { id, object: "chat.completion.chunk", created, model: st.model, choices: [], error });
               }
             } finally {
               controller.close();
@@ -548,21 +547,20 @@ async function respond(st, { conversation, last, system, canContinue, continuing
       });
     }
 
-    let text = "";
-    const r = await run((t) => { text += t; });
+    let answer = "";
+    const r = await run((t) => { answer += t; });
     if (r.tool) {
       st.promptRunning = true;
       return new Response(JSON.stringify({
         id, object: "chat.completion", created, model: st.model,
-        choices: [{ index: 0, message: { role: "assistant", content: text || null, tool_calls: [{ id: r.tool.id, type: "function", function: { name: r.tool.name, arguments: toolResultJson(r.tool) } }] }, finish_reason: "tool_calls" }],
+        choices: [{ index: 0, message: { role: "assistant", content: answer || null, tool_calls: [{ id: r.tool.id, type: "function", function: { name: r.tool.name, arguments: toolResultJson(r.tool) } }] }, finish_reason: "tool_calls" }],
       }), { status: 200, headers: { "content-type": "application/json" } });
     }
     return new Response(JSON.stringify({
       id, object: "chat.completion", created, model: st.model,
-      choices: [{ index: 0, message: { role: "assistant", content: text }, ...complete(r, r.result?.stopReason === "max_tokens" ? "length" : "stop") }],
+      choices: [{ index: 0, message: { role: "assistant", content: answer }, ...complete(r, r.result?.stopReason === "max_tokens" ? "length" : "stop") }],
     }), { status: 200, headers: { "content-type": "application/json" } });
   } catch (e) {
-    if (e?.modelMissing) return errorResponse(404, e.message, { type: "model_not_found" });
     if (st.events[st.waitIdx - 1]?.type === "error") {
       st.bridge?.close();
       sessions.delete(sessionKey);
@@ -593,50 +591,48 @@ export const TraeCliAuthPlugin = async ({ client } = {}) => ({
 
   auth: {
     provider: PROVIDER,
-    methods: [
-      signInMethod("enterprise", "Sign in with TRAE CLI (enterprise SSO)",
-        "Open the link, sign in with the Doubao enterprise account, then paste the authorization code the page shows."),
-      signInMethod("personal", "Sign in with TRAE CLI (personal account, phone or email)",
-        "Open the link, sign in with your personal TRAE account (phone or email), then paste the authorization code the page shows."),
-    ],
+    methods: [signInMethod("enterprise", client), signInMethod("personal", client)],
 
     refreshLead: REPACK_EVERY + 5 * 60 * 1000,
 
     // magpie calls this before the sign-in comes due (OpenCode ignores it).
     async refresh(auth) {
-      // The home dir wins: it holds whatever the CLI last refreshed.
-      const id = auth?.key ? accountHome(auth.key) : "default";
-      let key = packSignIn(id);
-      if (!key && auth?.key) { unpackSignIn(auth.key, id); key = packSignIn(id); }
-      if (!key) return undefined;
-      markPacked(key, id);
-      return { key, expires: Date.now() + REPACK_EVERY };
+      try {
+        // The home dir wins: it holds whatever the CLI last refreshed.
+        const id = auth?.key ? accountHome(auth.key) : "default";
+        let key = packSignIn(id);
+        if (!key && auth?.key) { unpackSignIn(auth.key, id); key = packSignIn(id); }
+        if (!key) return undefined;
+        markPacked(key, id);
+        return { key, expires: Date.now() + REPACK_EVERY };
+      } catch { throw expired(); }
     },
 
     async loader(getAuth) {
-      const auth = await getAuth();
-      if (!auth?.key) throw new Error("Sign in with TRAE CLI first");
+      let auth;
+      try { auth = await getAuth(); } catch { throw expired(); }
+      if (!auth?.key) throw issue("Sign in with TRAE CLI first.", "请先登录 TRAE CLI。");
       const id = accountHome(auth.key);
-      if (auth.key.startsWith("traecli1:")) unpackSignIn(auth.key, id);
+      try { unpackSignIn(auth.key, id); } catch { throw expired(); }
       const key = auth.key;
       // When the CLI rewrote its credential while running, keep the account's
       // sign-in in step with it.
       let packed = authStamp(id);
       const repack = async () => {
-        const now = authStamp(id);
-        if (!now || now === packed || !client?.auth?.set) return;
-        packed = now;
-        const pack = packSignIn(id);
-        if (!pack) return;
-        markPacked(pack, id);
-        if (pack === key) return;
         try {
+          const now = authStamp(id);
+          if (!now || now === packed || !client?.auth?.set) return;
+          const pack = packSignIn(id);
+          if (!pack) return;
+          markPacked(pack, id);
+          if (pack === key) { packed = now; return; }
           await client.auth.lock({ path: { id: PROVIDER } }, async (stored) => {
             const cur = stored?.data || (stored && !stored.run ? stored : null);
             await client.auth.set({ path: { id: PROVIDER }, body: { ...(cur || auth), key: pack, expires: Date.now() + REPACK_EVERY } });
           });
-        } catch (e) {
-          log("could not save the refreshed TRAE CLI sign-in:", e?.message || e);
+          packed = now;
+        } catch {
+          log(text("Could not save the refreshed TRAE CLI sign-in.", "无法保存更新后的 TRAE CLI 登录信息。"));
         }
       };
       const repackTimer = setInterval(() => { repack(); }, 10 * 60 * 1000);
@@ -646,13 +642,14 @@ export const TraeCliAuthPlugin = async ({ client } = {}) => ({
         async fetch(input, init) {
           const url = typeof input === "string" ? input : input?.url || String(input);
           if (!/\/chat\/completions\b/.test(url)) {
-            return errorResponse(404, `The TRAE CLI bridge only serves chat completions, not ${url}`);
+            return errorResponse(404, text("TRAE CLI only supports chat completions.", "TRAE CLI 仅支持聊天补全接口。"));
           }
           let body;
           try { body = JSON.parse(typeof init?.body === "string" ? init.body : Buffer.from(init?.body || "{}").toString()); }
-          catch { return errorResponse(400, "Request body is not JSON", { type: "invalid_request_error" }); }
+          catch { body = null; }
+          if (!body || typeof body !== "object" || Array.isArray(body)) { return errorResponse(400, text("Expected a JSON object.", "请求体必须是 JSON 对象。"), { type: "invalid_request_error" }); }
           try { await ensureTraecli({ log, waitMs: 8000 }); }
-          catch (e) { return errorResponse(503, e.message); }
+          catch (e) { return errorResponse(503, publicError(e, installFailed).message); }
           const worker = workerFor(key);
           let proc;
           try {
@@ -660,13 +657,15 @@ export const TraeCliAuthPlugin = async ({ client } = {}) => ({
           } catch (e) {
             const status = await loginStatus(id);
             if (/not (?:logged|signed) in|未登录|未保存/i.test(status)) {
-              return errorResponse(401, "The TRAE CLI sign-in expired; sign in again", { headers: { "x-magpie-sign-in": "expired" } });
+              return errorResponse(401, expired().message, { headers: { "x-magpie-sign-in": "expired" } });
             }
             dropWorker(key);
-            return errorResponse(502, `Could not start TRAE CLI: ${friendlyError(e)}`);
+            return errorResponse(502, text("Could not start TRAE CLI. Check the installation and retry.", "无法启动 TRAE CLI，请检查安装后重试。"));
           }
           try {
             return await handleChat(worker, proc, key, body, init);
+          } catch (e) {
+            return errorResponse(502, publicError(e).message);
           } finally {
             repack();
           }

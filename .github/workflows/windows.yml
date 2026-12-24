@@ -1,4 +1,4 @@
-name: Native Windows
+name: Provider checks
 on:
   push:
     branches: [main]
@@ -7,8 +7,12 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: windows-latest
-    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
         with:
@@ -20,14 +24,14 @@ jobs:
         with:
           bun-version: latest
       - name: Node offline tests
-        timeout-minutes: 1
-        run: node --test test/bridge.test.mjs test/platform.test.mjs test/browser.test.mjs
+        timeout-minutes: 2
+        run: node --test test/bridge.test.mjs test/platform.test.mjs test/browser.test.mjs test/i18n.test.mjs test/unix.test.mjs
       - name: Bun offline tests
         if: ${{ !cancelled() }}
-        timeout-minutes: 1
-        run: bun test test/bridge.test.mjs test/platform.test.mjs test/browser.test.mjs
+        timeout-minutes: 2
+        run: bun test test/bridge.test.mjs test/platform.test.mjs test/browser.test.mjs test/i18n.test.mjs test/unix.test.mjs
       - name: Install TRAE CN, check browser handoff and callbacks and initialize ACP (no accounts)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 3
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        timeout-minutes: 6
         shell: powershell
         run: ./test/windows-trace.ps1

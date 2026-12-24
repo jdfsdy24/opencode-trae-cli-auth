@@ -17,7 +17,7 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     foreach ($attempt in 1..3) {
         try {
-            & $installer -KeepExistingCommands -NoAutoUpdate *>&1 | Out-File -LiteralPath $logFile -Encoding utf8 -Append
+            & $installer -KeepExistingCommands -NoAutoUpdate *> $null
             $bins = @($env:TRAECLI_INSTALL_DIR, (Join-Path $env:TRAECLI_STATE_DIR 'current'))
             foreach ($bin in $bins) {
                 if ((Test-Path -LiteralPath (Join-Path $bin 'traex.exe') -PathType Leaf) -or
@@ -29,12 +29,12 @@ try {
             if ($status -eq 'ok') { break }
             throw 'Official installation did not produce traex.exe.'
         } catch {
-            "Line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" | Out-File -LiteralPath $logFile -Encoding utf8 -Append
+            "Installation attempt $attempt failed." | Out-File -LiteralPath $logFile -Encoding utf8 -Append
             if ($attempt -lt 3) { Start-Sleep -Seconds 3 }
         }
     }
 } catch {
-    $_.Exception.Message | Out-File -LiteralPath $logFile -Encoding utf8 -Append
+    'PowerShell setup failed.' | Out-File -LiteralPath $logFile -Encoding utf8 -Append
 } finally {
     [IO.File]::WriteAllText("$statusFile.tmp", $status)
     Move-Item -LiteralPath "$statusFile.tmp" -Destination $statusFile -Force

@@ -18,7 +18,7 @@ const res = await loader.fetch(`${loader.baseURL}/chat/completions`, {
     stream: true,
     messages: [
       { role: "system", content: "You are concise." },
-      { role: "user", content: "请原样输出：PLUGIN-OK-20261223" },
+      { role: "user", content: "请原样输出：PLUGIN-OK" },
     ],
   }),
 });
@@ -38,12 +38,12 @@ while (true) {
     try {
       const j = JSON.parse(line.slice(6));
       text += j.choices?.[0]?.delta?.content || "";
-      if (j.error) console.log("ERR", j.error.message);
-      if (j.usage) console.log("usage", JSON.stringify(j.usage));
+      if (j.error) console.log("Request failed");
+
     } catch {}
   }
 }
-console.log("text:", JSON.stringify(text));
+console.log("Expected reply:", text.trim() === "PLUGIN-OK");
 console.log("ms", Date.now() - t0);
 
 // Second turn on the same session (should continue the ACP session).
@@ -58,7 +58,7 @@ const res2 = await loader.fetch(`${loader.baseURL}/chat/completions`, {
     ],
   }),
 });
-console.log("turn1", res2.status, JSON.stringify(await res2.text()).slice(0, 200));
+console.log("turn1", res2.status, "received", !!(await res2.text()));
 const res3 = await loader.fetch(`${loader.baseURL}/chat/completions`, {
   method: "POST",
   headers: { "content-type": "application/json", "x-traecli-session": "s-cont" },
@@ -72,5 +72,5 @@ const res3 = await loader.fetch(`${loader.baseURL}/chat/completions`, {
   }),
 });
 const j3 = await res3.json();
-console.log("turn2", res3.status, JSON.stringify(j3.choices?.[0]?.message?.content), "ms", Date.now() - t1);
+console.log("turn2", res3.status, "continued", j3.choices?.[0]?.message?.content?.trim() === "4271", "ms", Date.now() - t1);
 process.exit(0);

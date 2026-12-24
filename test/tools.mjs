@@ -22,7 +22,7 @@ async function post(body) {
   const ct = res.headers.get("content-type") || "";
   if (!ct.includes("event-stream")) {
     const j = await res.json();
-    console.log("status", res.status, JSON.stringify(j).slice(0, 400), "ms", Date.now() - t0);
+    console.log("status", res.status, "ms", Date.now() - t0);
     return j;
   }
   let text = "", sse = "", tool = null, finish = null;
@@ -38,14 +38,14 @@ async function post(body) {
       if (!line.startsWith("data: ") || line === "data: [DONE]") continue;
       const j = JSON.parse(line.slice(6));
       const c = j.choices?.[0];
-      if (j.error) console.log("ERR", j.error.message);
+      if (j.error) console.log("Request failed");
       text += c?.delta?.content || "";
       if (c?.delta?.tool_calls) tool = c.delta.tool_calls[0];
       if (c?.finish_reason) finish = c.finish_reason;
     }
   }
-  console.log("stream ms", Date.now() - t0, "finish", finish, "text", JSON.stringify(text.slice(0, 200)));
-  if (tool) console.log("tool", tool.id, tool.function.name, tool.function.arguments);
+  console.log("stream ms", Date.now() - t0, "finished", !!finish, "received text", !!text);
+  if (tool) console.log("Tool call received");
   return { text, tool, finish };
 }
 
@@ -59,5 +59,5 @@ const messages = [
   { role: "tool", tool_call_id: call.id, content: "Weather in Beijing: rainy, 9°C, wind 6 m/s (from the agent's real tool)" },
 ];
 const r2 = await post({ model, stream: true, tools, messages });
-if (!r2.text || r2.tool) console.log("UNEXPECTED turn2", JSON.stringify(r2));
+if (!r2.text || r2.tool) console.log("UNEXPECTED turn2");
 process.exit(0);

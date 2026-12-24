@@ -1,13 +1,14 @@
 {
   "name": "opencode-trae-cli-auth",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "OpenCode / Magpie provider for TRAE CN through the official CLI (ACP), with enterprise SSO and personal sign-in on Windows, Linux and macOS",
   "type": "module",
   "main": "./index.mjs",
   "files": [
     "index.mjs",
     "lib/",
-    "README.md"
+    "README.md",
+    "README.zh-CN.md"
   ],
   "keywords": [
     "magpie",
@@ -21,8 +22,8 @@
   "magpie": {
     "name": "TRAE CLI",
     "summary": {
-      "en": "TRAE CN models (MiniMax, Kimi, GLM, DeepSeek, Doubao…) through the official TRAE CLI over ACP, with enterprise SSO or personal sign-in",
-      "zh": "通过官方 TRAE CLI（ACP）使用 TRAE CN 的模型（MiniMax、Kimi、GLM、DeepSeek、豆包…），支持企业 SSO 或个人账号登录"
+      "en": "TRAE CN models via enterprise SSO or personal sign-in. First use downloads a separate official TRAE CLI (several hundred MB), reused across accounts.",
+      "zh": "使用企业 SSO 或个人账号接入 TRAE CN 模型。首次使用需下载独立的官方 TRAE CLI（数百 MB），多个账号共用一份程序。"
     },
     "maxConcurrency": 4
   }

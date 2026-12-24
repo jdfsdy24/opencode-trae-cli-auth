@@ -162,9 +162,13 @@ test("tool failures are reported and a disconnect settles an in-flight call", op
   });
   await bridge.ready;
   const mcp = startMcp(t, { dir, endpoint: bridge.sock });
-  assert.deepEqual((await mcp.request(1, "tools/call", { name: "throw" })).result, result("工具出错", true));
-  assert.deepEqual((await mcp.request(2, "tools/call", { name: "reject" })).result, result("异步失败", true));
-  assert.deepEqual((await mcp.request(3, "tools/call", { name: "serialize" })).result, result("Could not serialize the tool result.", true));
+  for (const [id, name] of [[1, "throw"], [2, "reject"], [3, "serialize"]]) {
+    const reply = (await mcp.request(id, "tools/call", { name })).result;
+    const message = reply.content[0].text;
+    assert.deepEqual(reply, result(message, true));
+    assert.match(message, id === 3 ? /serialize|编码/ : /bridge|工具连接/);
+    assert.doesNotMatch(message, /工具出错|异步失败/);
+  }
   assert.equal((await mcp.request(4, "tools/call", {})).error.code, -32602);
   const pending = mcp.request(5, "tools/call", { name: "wait" });
   const late = await inFlight;

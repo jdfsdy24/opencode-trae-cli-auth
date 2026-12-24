@@ -1,61 +1,61 @@
 # opencode-trae-cli-auth
 
-A provider plugin for **Magpie** (and OpenCode) that brings the models of TRAE CN
-(MiniMax, Kimi, GLM, DeepSeek, Doubao…) into your coding agent, using the
-official **TRAE CLI** (`traecli`) and your own account. Personal and enterprise
-(Doubao / Feishu SSO) sign-ins both work; enterprise accounts use the quota the
-company gave them.
+[简体中文](README.zh-CN.md)
 
-Every request is a real request through the official CLI: the plugin starts
-`traecli acp serve` and talks to it over ACP (the Agent Client Protocol). It
-does not copy any private API or impersonate the app.
+Use TRAE CN models in Magpie or OpenCode with your own TRAE account. The plugin is an unofficial GitHub project, separate from Magpie's Community Recommendations. Only the TRAE CLI it uses is official: the plugin starts `traecli acp serve` and talks to it over the Agent Client Protocol (ACP) via stdio. It does not reimplement TRAE's private API.
 
-## How it works
+## Install
 
-```
-Codex / Claude Code / OpenCode / Magpie UI
-        │  OpenAI chat completions (streaming), Responses, Anthropic messages
-        ▼
-  this plugin ── ACP over stdio ──▶ `traecli acp serve`
-        │                              │
-        │        stdio MCP server ◀────┘  (the agent's own tools)
-        ▼
-  tool_calls ──▶ agent runs the tool ──▶ tool result back into the MCP call
+> **The first sign-in downloads several hundred MB.** Installing or loading the plugin alone does not download the CLI. The first sign-in or request with a restored account installs a private copy on the machine running Magpie or OpenCode. Accounts share this executable, not their credentials. An existing plugin-managed installation is reused.
+
+[Open the plugin in Magpie](https://usemagpie.ai/p/github/jdfsdy24/opencode-trae-cli-auth), confirm installation, then choose **TRAE CLI** in Providers. If you already have it, check for plugin updates first. You can also install from the terminal:
+
+```sh
+magpie plugin add github:jdfsdy24/opencode-trae-cli-auth
+magpie plugin login traecli
 ```
 
-- **Sign-in.** `magpie plugin login traecli` prints a link to the TRAE
-  authorization page. Sign in there. Paste a code only if prompted. The two
-  sign-in methods are **enterprise SSO** (Doubao enterprise console,
-  `console.enterprise.trae.cn`) and **personal account** (phone number with an
-  SMS code, or email, on `www.trae.cn`). Both can be added to the same
-  provider and used side by side — in Magpie's provider card use "add another
-  account" and pick the other method.
-- **Private home.** The CLI runs with its own `HOME` under Magpie's config
-  folder, one per sign-in, so it never touches your own `~/.trae` sign-in and
-  two accounts never swap each other's credential.
-- **Portable sign-in.** That folder is packed into the account's sign-in, so a
-  restarted Magpie (or a fresh machine with the same key) can restore it. When
-  the CLI refreshes its token, the new state is saved back to the account
-  automatically (and periodically through `auth.refresh`).
-- **Tool calls.** When the agent's request carries `tools`, they are offered to
-  the TRAE model as an MCP server. A tool the model calls is returned as an
-  OpenAI `tool_calls` answer; the agent runs it and sends the result back as a
-  `role: "tool"` message, which is passed into the waiting MCP call. Only calls
-  to those MCP tools are auto-approved; the CLI's own shell and file tools are
-  refused.
-- **Sessions.** Conversations continue on the same ACP session (send the
-  `x-traecli-session` header to pin one; otherwise it is derived from the first
-  two messages).
+For a local checkout, pass its folder to `magpie plugin add` instead. In OpenCode, load the plugin and select the `traecli` provider and a model.
+
+The plugin installs the [official TRAE CN CLI](https://docs.trae.cn/cli_get-started-with-trae-cli) in the background. Linux and macOS use the [official shell installer](https://trae.cn/trae-cli/install.sh) and need `sh` and `script`. If setup is still running, wait for it to finish and retry sign-in. Check `<Magpie config>/trae-cli-provider/install.log` if it stalls.
+
+## Sign in and choose a language
+
+Choose **Enterprise SSO** or **Personal account** (phone or email) and open the authorization link. Paste a code only if prompted. Both account types can be used side by side: add another account from the Magpie provider card. Enterprise accounts use the TRAE quota assigned by their organization.
+
+In v0.2.8, Magpie displays the enterprise and personal sign-in buttons in its interface language. Installation, authorization and common error messages default to both languages, ordered by the host locale. To override those messages, set `TRAECLI_LANG=zh` for Simplified Chinese or `TRAECLI_LANG=en` for English before starting the host. This does not change Magpie's interface language or translate TRAE's authorization pages or raw CLI output.
+
+### Windows and remote hosts
+
+Magpie and OpenCode can run the plugin on Windows without WSL, Git Bash, or a separate CLI installation. The plugin uses Windows PowerShell 5.1 and the [official Windows installer](https://trae.cn/trae-cli/install.ps1) in a private directory. It leaves existing commands and the user `PATH` unchanged and launches `traex.exe` directly. The tool bridge uses an authenticated loopback connection on Windows; it is not exposed to the network.
+
+By default on Windows, the plugin obtains the authorization URL from `traex app-server`, and the host opens it at most once. Both sign-in methods use a local callback. Complete sign-in in a browser on the same Windows machine; if automatic opening is disabled, open the displayed link yourself.
+
+On a remote Windows host, or with an older CLI that lacks the browser sign-in protocol, set `TRAECLI_LOGIN_MODE=cli` before starting the host to use the original CLI sign-in flow. The CLI may open the page on that host. If the flow asks for a code, open the displayed link in your browser and paste the code into the sign-in prompt. The plugin does not automatically start a second flow.
+
+If installation stalls on Windows, check `%USERPROFILE%\.config\magpie\trae-cli-provider\install.log` (or `%XDG_CONFIG_HOME%\magpie\trae-cli-provider\install.log` when set). Check whether your PowerShell policy permits the installer and whether the host can reach the official download. On a remote host, keep the Magpie config directory on persistent storage so restarts retain the CLI and sign-in state. The default is `~/.config/magpie` unless `XDG_CONFIG_HOME` is set.
+
+## Use the provider
+
+In Magpie, use a model ID such as `traecli/MiniMax-M4-Highspeed` and your configured gateway URL and credentials. Magpie exposes `/v1/chat/completions` (streaming or non-streaming), `/v1/responses`, and `/v1/messages`. The plugin itself implements chat completions; Magpie adapts the other two API formats.
+
+The bridge reuses an ACP session when the conversation can continue. Use `x-traecli-session` to identify the session explicitly; otherwise the bridge derives an ID from the first two messages.
+
+### Tools and permissions
+
+When a request supplies tools, the plugin exposes those tools to TRAE through a session-local MCP server named `agent`. In chat completions, an MCP call comes back as `tool_calls`. The calling agent decides whether to execute it under its own permissions and returns the result as a `role: "tool"` message. The plugin passes the result to the waiting MCP call.
+
+The bridge does not advertise ACP filesystem or terminal capabilities and rejects those requests. For ACP permission prompts, it auto-approves only calls the CLI marks as MCP tool calls, and only if the prompt offers an allow option. Other prompts are rejected or cancelled. This allows the MCP call to reach the calling agent; it does not grant that agent permission to run it.
+
+### Privacy and credentials
+
+Prompts and any tool results sent back to the model go to TRAE through the official CLI. Only share data that your account and organization allow you to send. Each sign-in has its own CLI home under `<Magpie config>/trae-cli-provider/`, separate from your existing `~/.trae` (and a separate `USERPROFILE` on Windows). The host's saved sign-in can restore the CLI credentials, and refreshed credentials are saved back to the account in Magpie. Treat the saved sign-in and its backups as credentials. Do not share authorization links, codes, or account keys. Review logs for sensitive data before sharing them.
 
 ## Models
 
-Every model below was called through the Magpie gateway (`traecli/<id>`, one
-"reply OK" request each) on 2026-12-23 with an enterprise (Doubao SSO) account,
-TRAE CLI 0.225.0. All 28 answered; a warm request took 5–15 s. Two more ids,
-`MiniMax-M4-Highspeed-Max` and `Kimi-K3.1-Pro-Highspeed-Max`, are the same
-models with reasoning effort pinned to the CLI's highest level (`high`).
+The plugin lists 28 base models and two aliases. `MiniMax-M4-Highspeed-Max` and `Kimi-K3.1-Pro-Highspeed-Max` use the corresponding base models with the CLI's highest reasoning effort (`high`).
 
-| Vendor | Model ids |
+| Vendor | Model IDs |
 | --- | --- |
 | Doubao | `Doubao-Seed-2.2-Turbo` (default), `Doubao-Seed-Evolving`, `Doubao-Seed-2.1-Pro-0915`, `Doubao-Seed-2.1-Turbo`, `Doubao-Seed-Code` |
 | Coze | `Coze-2.2-Turbo` |
@@ -67,101 +67,28 @@ models with reasoning effort pinned to the CLI's highest level (`high`).
 | Step | `Step-5`, `Step-5-Preview` |
 | Qwen | `Qwen4-Max`, `Qwen3.8-Max` |
 
-Magpie's model list shows 24 of them by default and leaves out the four Qwen
-and Step models; call them by id or list them for agents in Magpie's model
-settings.
-
-Which models an account may use is decided by TRAE. The list here is what the
-plugin offers; a model TRAE stops offering answers with a `model_not_found`
-error. Tool calls were tested with `DeepSeek-V4-Pro` and `MiniMax-M4-Highspeed`
-(see Limits).
-
-## Install
-
-[Open the plugin in Magpie](https://usemagpie.ai/p/github/jdfsdy24/opencode-trae-cli-auth),
-confirm installation, then select **TRAE CLI** in Providers. If installed already,
-check for plugin updates first. This is a community GitHub plugin.
-
-```sh
-magpie plugin add /path/to/opencode-trae-cli-auth   # local folder
-# or, from this repository:
-magpie plugin add github:jdfsdy24/opencode-trae-cli-auth
-magpie plugin login traecli
-```
-
-When the plugin loads, it installs the [official TRAE CN CLI](https://docs.trae.cn/cli_get-started-with-trae-cli)
-in the background. Linux and macOS use `install.sh` and need `sh` and `script`.
-The download can be several hundred MB. The installation
-log is `<magpie config>/trae-cli-provider/install.log`. If you sign in before it
-has finished, Magpie shows that the setup is still running — sign in again once
-it is done. The plugin's private home is `<magpie config>/trae-cli-provider/`.
-
-On a server (for example Railway) keep `~/.config/magpie` on a persistent
-volume: the CLI and the sign-in live there, and without it every restart
-downloads the CLI again and needs a new sign-in.
-
-### Windows
-
-Starting with 0.2.6, run Magpie or OpenCode directly on Windows, without WSL,
-Git Bash or a separate CLI installation. The plugin uses Windows PowerShell
-5.1 to run [TRAE's Windows installer](https://trae.cn/trae-cli/install.ps1)
-in a private directory, keeping existing commands and the user PATH intact.
-It launches `traex.exe` directly for login and ACP. Each account has a separate
-`USERPROFILE` and TRAE home. The MCP connection uses an authenticated loopback
-socket, not a port exposed to the network.
-
-From **0.2.7**, only Magpie (or OpenCode) opens the authorization link. The
-plugin asks the official `traex app-server` for a URL over stdio instead of
-letting `traex login` start a second browser inside the isolated CLI profile.
-Both enterprise SSO and personal sign-in use the CLI's local callback. Complete
-sign-in on the same Windows computer, then return to Magpie. If automatic
-opening is off, open the displayed link in your usual browser.
-
-For a remote Windows host or an older CLI without this app-server protocol,
-set `TRAECLI_LOGIN_MODE=cli` before starting Magpie to use the CLI's original
-code flow. The CLI may open the page on that host; if needed, copy the link
-to your browser and paste the resulting code into Magpie. The plugin never
-starts a second flow automatically. Never share the link, code or account key.
-
-If setup stalls, check `%USERPROFILE%\.config\magpie\trae-cli-provider\install.log`
-(or `%XDG_CONFIG_HOME%\magpie\trae-cli-provider\install.log` when set). Check
-that PowerShell scripts are allowed by your organization and that the official
-download is reachable. Retry sign-in after setup finishes.
-
-## Use
-
-Gateway: `http://127.0.0.1:3425/v1`, API key `magpie`, model ids like
-`traecli/MiniMax-M4-Highspeed`. All three API shapes work: `/v1/chat/completions`
-(streaming and not), `/v1/responses`, `/v1/messages`.
-
-See [Models](#models) below for the full, tested list.
-
-In OpenCode, pick the `traecli` provider and a model.
+Magpie's default list omits the four Step and Qwen IDs. Use their IDs directly or add them in Magpie's model settings. TRAE controls availability for each account; if the CLI does not offer a model, the bridge returns `model_not_found`.
 
 ## Limits
 
-- The first request of a session is slow: about 30 s to start the CLI plus about
-  15–20 s for the session; later turns in the same session take about 5–10 s.
-- Each turn carries the CLI's own system prompt (about 16–17k tokens).
-- Enterprise content-safety rules of TRAE apply to every answer.
-- The TRAE model decides when to call a tool; it never runs the agent's tools
-  itself.
-- One TRAE CLI process runs at a time (`maxConcurrency: 4` queues requests).
+- A cold start can take about 30 seconds for the CLI and another 15–20 seconds to start a session. Later turns in the same session have taken about 5–10 seconds. These are rough timings, not guarantees.
+- The CLI adds its own system prompt (about 16–17k tokens per turn). TRAE's content-safety rules still apply, including enterprise policies where applicable.
+- The model decides whether to request a tool. A previous smoke test covered tool calls with `DeepSeek-V4-Pro` and `MiniMax-M4-Highspeed`; tool use is not guaranteed on every request or model.
+- Each sign-in uses one active CLI worker. The worker handles up to four prompts at a time and queues the rest. Requests in the same conversation run in order.
 
-## Test
+## Tests
 
-Run `node --test test/bridge.test.mjs test/platform.test.mjs test/browser.test.mjs` for offline tests
-without an account. On a clean Windows runner, `node test/windows-smoke.mjs`
-also downloads the official CLI into a temporary directory and checks the two
-sign-in links, callback listeners, cleanup and ACP startup. The hosted Windows
-test also checks browser reuse. It does not submit a code or call a model.
+Run the offline tests without an account:
 
 ```sh
-HOME=/tmp/mphome XDG_CONFIG_HOME=/tmp/mphome/.config node test/local.mjs
-HOME=/tmp/mphome XDG_CONFIG_HOME=/tmp/mphome/.config MODEL=DeepSeek-V4-Pro node test/tools.mjs
+node --test test/bridge.test.mjs test/platform.test.mjs test/browser.test.mjs test/i18n.test.mjs test/unix.test.mjs
 ```
 
-Both need a sign-in in the plugin's private home for that `XDG_CONFIG_HOME`.
+Linux and macOS exercise the system `script` command with a simulated CLI, not a live account.
+
+On a clean Windows runner, `node test/windows-smoke.mjs` downloads the official CLI and checks both sign-in links, callback listeners, cleanup, and ACP startup. The hosted Windows workflow also checks browser reuse. It does not submit an authorization code or call a model.
+
+The manual integration scripts `test/local.mjs` and `test/tools.mjs` require a prepared CLI sign-in in the plugin's private home and access to TRAE. Use `MODEL` to select a model.
 
 ## License
 

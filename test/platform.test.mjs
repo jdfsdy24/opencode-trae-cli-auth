@@ -104,10 +104,10 @@ test("split stderr login, stale callbacks, code and automatic sign-in", async ()
   fs.writeFileSync(exe, "dummy");
   const old = await startLogin("enterprise", undefined, mockLogin);
   const active = await startLogin("enterprise", undefined, mockLogin);
-  await assert.rejects(old.finish("example-code-for-testing"), /no longer waiting/);
+  await assert.rejects(old.finish("example-code-for-testing"), /no longer waiting|登录已结束/);
   assert.equal(active.url, enterprise);
   assert.equal(active.method, "code");
-  await assert.rejects(active.finish("invalid\ncode"), /authorization code/);
+  await assert.rejects(active.finish("invalid\ncode"), /authorization code|授权码格式/);
   const first = await active.finish("example-code-for-testing");
   assert.equal(first.account, "enterprise");
   assert.ok(unpackSignIn(first.key, "restore"));

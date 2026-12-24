@@ -271,7 +271,7 @@ test('only pack a completed private sign-in after the CLI closes, then remove it
       assert.equal(result.account, kind);
       assert.ok(!existsSync(env.HOME));
       assert.ok(unpackSignIn(result.key, `restore-${kind}`));
-      await assert.rejects(attempt.finish(), /no longer waiting/);
+      await assert.rejects(attempt.finish(), /no longer waiting|登录已结束/);
     }
     for (const kind of ['enterprise', 'personal']) assert.equal(signedInName(`restore-${kind}`), kind);
   } finally {

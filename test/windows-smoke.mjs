@@ -54,16 +54,10 @@ const userPath = () => execFileSync("powershell.exe", ["-NoProfile", "-NonIntera
 const original = userPath();
 const worker = new AcpWorker({ homeId: "test-worker" });
 try {
-  try {
-    await ensureTraecli({ waitMs: 600000, log: console.log });
-  } catch (e) {
-    const log = path.join(dataDir(), "install.log");
-    if (fs.existsSync(log)) console.error(fs.readFileSync(log, "utf8").slice(-2500).replace(/https?:\S+/g, "[URL]"));
-    throw e;
-  }
+  await ensureTraecli({ waitMs: 300000, log: console.log });
   assert.ok(binPath().startsWith(dataDir() + path.sep));
   assert.equal(path.basename(binPath()), "traex.exe");
-  await run(binPath(), ["--version"], baseEnv());
+  await run(binPath(), ["--version"], baseEnv()).catch(() => { throw new Error("CLI version check failed"); });
   const status = path.join(dataDir(), "install.status");
   for (let i = 0; i < 120 && !fs.existsSync(status); i++) await new Promise((r) => setTimeout(r, 250));
   assert.equal(fs.readFileSync(status, "utf8").trim(), "ok");
@@ -98,7 +92,7 @@ try {
     assert.ok(!fs.readdirSync(homes).some((n) => n.startsWith("login-")), "Temporary sign-in data left behind");
     console.log(`${kind}: callback closed and temporary home removed`);
   }
-  const proc = await worker.start();
+  const proc = await worker.start().catch(() => { throw new Error("ACP initialization failed"); });
   assert.equal(proc.init.protocolVersion, 1);
   console.log("ACP initialized");
 } finally {
