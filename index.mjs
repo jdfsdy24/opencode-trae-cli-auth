@@ -7,7 +7,7 @@
 // tool_calls answer; the agent runs it and sends the result back as a tool
 // message, which the plugin passes into the waiting MCP call.
 import { expired, installing, installFailed, instructions, issue, loginFailed, publicError, signInLabels, text } from "./lib/i18n.mjs";
-import { accountScope, enterpriseSlot, personalAccount, sameAccount } from "./lib/accounts.mjs";
+import { accountScope, enterpriseSlot, sameAccount } from "./lib/accounts.mjs";
 import { startLogin } from "./lib/login.mjs";
 import crypto from "node:crypto";
 import path from "node:path";
@@ -18,7 +18,7 @@ import { authStamp, ensureTraecli, loginStatus, markPacked, packSignIn, cleanupL
 
 const PROVIDER = "traecli";
 const BASE_URL = "http://traecli.invalid/v1";
-const VERSION = "0.2.10";
+const VERSION = "0.2.11";
 const MCP_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "lib", "mcp-stdio.mjs");
 const SESSION_HEADER = "x-traecli-session";
 
@@ -129,19 +129,20 @@ function acquireSlot(worker) {
 
 // ---------------------------------------------------------------- sign-in
 
-function signInMethod(id, client) {
+function enterpriseSignIn(client) {
+  const id = "enterprise";
   const labels = signInLabels[id];
   return {
     type: "oauth", id, label: labels.en, labels,
     async authorize(inputs, { signal, account: previous } = {}) {
       // Without a verified organization ID a replacement could silently
       // redirect an existing gateway key to a different company.
-      if (previous && (id === "enterprise" || previous.metadata?.loginKind === "enterprise")) {
+      if (previous) {
         return { type: "failed", error: text(
           "Use Add account, choose the organization and verify it before removing the old account.",
           "请用“添加账号”选择企业，核对新账号后再移除旧记录，避免覆盖其他企业。") };
       }
-      const slot = id === "enterprise" ? enterpriseSlot() : null;
+      const slot = enterpriseSlot();
       if (needsInstall() && !signal?.aborted) {
         try {
           const body = { title: "TRAE CLI", variant: "info", message: installing() };
@@ -154,15 +155,15 @@ function signInMethod(id, client) {
       });
       return {
         url: login.url, method: login.method, opened: login.opened, cancel: () => login.cancel(),
-        instructions: instructions(id, login.method) + (slot ? "\n" + text(
+        instructions: instructions(login.method) + "\n" + text(
           `Choose the intended organization. This sign-in will appear as ${slot.account}.`,
-          `请在授权页确认所选企业。本次登录将显示为 ${slot.account}。`) : ""),
+          `请在授权页确认所选企业。本次登录将显示为 ${slot.account}。`),
         async callback(code, { signal } = {}) {
           const abort = () => login.cancel();
           if (signal?.aborted) abort();
           signal?.addEventListener("abort", abort, { once: true });
-          const { key, account } = await login.finish(code).catch((e) => { throw publicError(e, loginFailed); }).finally(() => signal?.removeEventListener("abort", abort));
-          const metadata = slot ?? personalAccount(account);
+          const { key } = await login.finish(code).catch((e) => { throw publicError(e, loginFailed); }).finally(() => signal?.removeEventListener("abort", abort));
+          const metadata = slot;
           dropWorker(accountScope({ key, metadata }));
           return { type: "success", key, accountId: metadata.account, metadata, expires: Date.now() + REPACK_EVERY };
         },
@@ -588,7 +589,7 @@ export const TraeCliAuthPlugin = async ({ client } = {}) => ({
   config: async (cfg) => {
     cfg.provider ??= {};
     cfg.provider[PROVIDER] ??= {
-      name: "TRAE CLI",
+      name: "TRAE CLI · 豆包企业版",
       npm: "@ai-sdk/openai-compatible",
       api: BASE_URL,
       models: Object.fromEntries(MODEL_IDS.map((id) => [id, modelEntry(id)])),
@@ -605,7 +606,20 @@ export const TraeCliAuthPlugin = async ({ client } = {}) => ({
   auth: {
     provider: PROVIDER,
     same: sameAccount,
-    methods: [signInMethod("enterprise", client), signInMethod("personal", client)],
+    // Magpie waits in its native installer UI before starting the OAuth
+    // timer. Older hosts still enter authorize directly and use its fallback.
+    cli: {
+      name: "TRAE CLI",
+      installed: () => !needsInstall(),
+      async install({ signal, progress } = {}) {
+        try { await ensureTraecli({ signal, progress, waitMs: 30 * 60 * 1000 }); }
+        catch (e) {
+          if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+          throw publicError(e, installFailed);
+        }
+      },
+    },
+    methods: [enterpriseSignIn(client)],
 
     refreshLead: REPACK_EVERY + 5 * 60 * 1000,
 

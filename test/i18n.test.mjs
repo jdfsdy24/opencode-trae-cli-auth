@@ -33,7 +33,8 @@ test('native Magpie labels and all model IDs load without downloading the CLI', 
   await plugin.config(cfg);
   assert.equal(downloads(), 0);
   assert.ok(!fs.existsSync(dataDir()));
-  assert.deepEqual(plugin.auth.methods.map(m => m.id), ['enterprise', 'personal']);
+  assert.equal(cfg.provider.traecli.name, 'TRAE CLI · 豆包企业版');
+  assert.deepEqual(plugin.auth.methods.map(m => m.id), ['enterprise']);
   for (const method of plugin.auth.methods) {
     assert.equal(method.label, method.labels.en);
     assert.match(method.labels.zh, /登录/);
@@ -50,10 +51,8 @@ test('single-string UI works on remote servers and allows explicit language sele
   const { auth } = await create();
   for (const lang of ['zh', 'en']) {
     process.env.TRAECLI_LANG = lang;
-    for (const kind of ['enterprise', 'personal']) {
-      assert.match(instructions(kind, 'auto'), lang === 'zh' ? /浏览器/ : /browser/);
-      assert.match(instructions(kind, 'code'), lang === 'zh' ? /授权码/ : /authorization code/);
-    }
+    assert.match(instructions('auto'), lang === 'zh' ? /浏览器/ : /browser/);
+    assert.match(instructions('code'), lang === 'zh' ? /授权码/ : /authorization code/);
     await assert.rejects(auth.loader(async () => null), lang === 'zh' ? /请先登录/ : /Sign in/);
     assert.match(installing(37), /37 MB/);
     assert.ok(!installing().includes('\n'));

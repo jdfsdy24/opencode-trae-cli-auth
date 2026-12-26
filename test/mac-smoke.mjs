@@ -6,7 +6,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { AcpWorker } from '../lib/acp.mjs';
-import { baseEnv, binPath, dataDir, ensureTraecli, run } from '../lib/home.mjs';
+import { baseEnv, binPath, dataDir, run } from '../lib/home.mjs';
 
 async function listening(port) {
   return new Promise(resolve => {
@@ -26,13 +26,26 @@ const worker = new AcpWorker({ homeId: 'test-worker' });
 let phase = 'install';
 try {
   console.log('macOS', process.arch, process.versions.bun ? 'Bun' : 'Node');
-  await ensureTraecli({ waitMs: 420000, log: console.log });
+  const { TraeCliAuthPlugin } = await import('../index.mjs');
+  const { auth } = await TraeCliAuthPlugin();
+  assert.equal(auth.cli.installed(), false);
+  const updates = [];
+  await auth.cli.install({
+    signal: AbortSignal.timeout(420000),
+    progress: (done, total) => updates.push({ done, total }),
+  });
+  assert.equal(auth.cli.installed(), true);
+  console.log("Archive updates:", updates.length, "known total:", updates.some(u => u.total > 0));
+  assert.ok(updates.length > 0 && updates.every(({ done, total }) =>
+    Number.isSafeInteger(done) && done > 0 && Number.isSafeInteger(total) && (total === 0 || total >= done)));
+  const count = updates.length;
+  await auth.cli.install({ progress: () => updates.push(null) });
+  assert.equal(updates.length, count);
   phase = 'version';
   assert.ok(fs.realpathSync(binPath()).startsWith(fs.realpathSync(dataDir()) + path.sep));
   await run(binPath(), ['--version'], baseEnv());
   console.log('Official CLI installed and executable');
-  const { TraeCliAuthPlugin } = await import('../index.mjs');
-  const { auth } = await TraeCliAuthPlugin();
+  assert.deepEqual(auth.methods.map(m => m.id), ['enterprise']);
   for (const method of auth.methods) {
     phase = method.id + ' sign-in';
     const attempt = await method.authorize();
@@ -41,6 +54,7 @@ try {
       assert.equal(attempt.method, 'auto');
       assert.equal(attempt.opened, false);
       const parsed = new URL(attempt.url);
+      assert.equal(parsed.hostname, 'console.enterprise.trae.cn');
       assert.ok(parsed.searchParams.has('client_id'));
       port = Number(new URL(parsed.searchParams.get('auth_callback_url')).port);
       assert.ok(await listening(port));

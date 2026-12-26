@@ -1,7 +1,7 @@
 {
   "name": "opencode-trae-cli-auth",
-  "version": "0.2.10",
-  "description": "OpenCode / Magpie provider for TRAE CN through the official CLI (ACP), with enterprise SSO and personal sign-in on Windows, Linux and macOS",
+  "version": "0.2.11",
+  "description": "OpenCode / Magpie provider for TRAE CN through the official CLI (ACP), with Doubao Enterprise SSO on Windows, Linux and macOS",
   "type": "module",
   "main": "./index.mjs",
   "files": [
@@ -20,10 +20,10 @@
   ],
   "license": "MIT",
   "magpie": {
-    "name": "TRAE CLI",
+    "name": "TRAE CLI · 豆包企业版",
     "summary": {
-      "en": "TRAE CN models via enterprise SSO or personal sign-in. First use downloads a separate official TRAE CLI (several hundred MB), reused across accounts.",
-      "zh": "使用企业 SSO 或个人账号接入 TRAE CN 模型。首次使用需下载独立的官方 TRAE CLI（数百 MB），多个账号共用一份程序。"
+      "en": "TRAE CN models via Doubao Enterprise SSO. First use downloads a separate official TRAE CLI (several hundred MB), reused across accounts.",
+      "zh": "通过豆包企业登录接入 TRAE CN 模型。首次使用需下载独立的官方 TRAE CLI（数百 MB），多个账号共用一份程序。"
     },
     "maxConcurrency": 4
   }

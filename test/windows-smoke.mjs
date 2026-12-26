@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { AcpWorker } from "../lib/acp.mjs";
-import { baseEnv, binPath, dataDir, ensureTraecli, run } from "../lib/home.mjs";
+import { baseEnv, binPath, dataDir, run } from "../lib/home.mjs";
 import net from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -54,7 +54,21 @@ const userPath = () => execFileSync("powershell.exe", ["-NoProfile", "-NonIntera
 const original = userPath();
 const worker = new AcpWorker({ homeId: "test-worker" });
 try {
-  await ensureTraecli({ waitMs: 300000, log: console.log });
+  const { TraeCliAuthPlugin } = await import("../index.mjs");
+  const { auth } = await TraeCliAuthPlugin();
+  assert.equal(auth.cli.installed(), false);
+  const updates = [];
+  await auth.cli.install({
+    signal: AbortSignal.timeout(300000),
+    progress: (done, total) => updates.push({ done, total }),
+  });
+  assert.equal(auth.cli.installed(), true);
+  console.log("Archive updates:", updates.length, "known total:", updates.some(u => u.total > 0));
+  assert.ok(updates.length > 0 && updates.every(({ done, total }) =>
+    Number.isSafeInteger(done) && done > 0 && Number.isSafeInteger(total) && (total === 0 || total >= done)));
+  const count = updates.length;
+  await auth.cli.install({ progress: () => updates.push(null) });
+  assert.equal(updates.length, count);
   assert.ok(binPath().startsWith(dataDir() + path.sep));
   assert.equal(path.basename(binPath()), "traex.exe");
   await run(binPath(), ["--version"], baseEnv()).catch(() => { throw new Error("CLI version check failed"); });
@@ -62,17 +76,16 @@ try {
   for (let i = 0; i < 120 && !fs.existsSync(status); i++) await new Promise((r) => setTimeout(r, 250));
   assert.equal(fs.readFileSync(status, "utf8").trim(), "ok");
   console.log("Official CLI installed and executable");
-  const { TraeCliAuthPlugin } = await import("../index.mjs");
-  const { auth } = await TraeCliAuthPlugin();
   const homes = path.join(dataDir(), "homes");
-  for (const method of auth.methods) {
-    const kind = method.id;
-    const open = hosted ? await warmBrowser(kind === "enterprise") : null;
+  assert.deepEqual(auth.methods.map(m => m.id), ["enterprise"]);
+  const [method] = auth.methods;
+  for (const edge of (hosted ? [true, false] : [true])) {
+    const open = hosted ? await warmBrowser(edge) : null;
     const attempt = await method.authorize();
     let port;
     try {
       const parsed = new URL(attempt.url);
-      assert.ok(parsed.hostname === (kind === "enterprise" ? "console.enterprise.trae.cn" : "www.trae.cn"));
+      assert.ok(parsed.hostname === "console.enterprise.trae.cn");
       assert.ok(parsed.searchParams.has("client_id"));
       assert.equal(attempt.method, "auto");
       assert.equal(attempt.opened, false);
@@ -86,11 +99,11 @@ try {
       for (const vendor of ["Microsoft/Edge", "Google/Chrome"]) {
         assert.ok(!fs.existsSync(path.join(homes, dirs[0], "AppData/Local", vendor, "User Data")), "Browser created an isolated profile");
       }
-      console.log(`${kind}: local callback listening, no private browser profile`);
+      console.log(`${method.id}: local callback listening, no private browser profile`);
     } finally { await attempt.cancel(); }
     assert.ok(!(await listening(port)), "Callback still listening after cancellation");
     assert.ok(!fs.readdirSync(homes).some((n) => n.startsWith("login-")), "Temporary sign-in data left behind");
-    console.log(`${kind}: callback closed and temporary home removed`);
+    console.log(`${method.id}: callback closed and temporary home removed`);
   }
   const proc = await worker.start().catch(() => { throw new Error("ACP initialization failed"); });
   assert.equal(proc.init.protocolVersion, 1);
